@@ -414,6 +414,7 @@
         </div>
       </div>
       <div class="cert-body">
+        <div id="overseasNotice" style="display:none"></div>
         <div style="display:flex;gap:10px">
           <div style="flex:1;min-width:0">
             <div class="flabel">운동한 날짜<span class="freq">*</span></div>
@@ -590,10 +591,70 @@ var g_partnerName    = localStorage.getItem('pio_partner_name') || '';
 var ADMIN_NAME = '이중희';
 function isAdmin(){ return g_myName === ADMIN_NAME; }
 var CHALLENGE_START_STR = '2026-09-16';
+
+/* ══════════ 한국 시간(KST) 기준 날짜 ══════════
+   해외에서 접속해도 인증 날짜·일차·연속 판정이 모두 한국 날짜를 따르도록 통일.
+   kstNow()가 돌려주는 Date는 '로컬 컴포넌트가 한국 시각을 가리키는' 값이므로
+   getFullYear()/getMonth()/getDate()/getHours()를 그대로 쓰면 한국 기준이 된다. */
+var KST_OFFSET_MIN = 9*60;
+function kstNow(){
+  var now = new Date();
+  return new Date(now.getTime() + (now.getTimezoneOffset() + KST_OFFSET_MIN)*60000);
+}
+// 한국 기준 오늘 'YYYY-MM-DD'
+function kstTodayISO(){
+  var k = kstNow();
+  return k.getFullYear()+'-'+String(k.getMonth()+1).padStart(2,'0')+'-'+String(k.getDate()).padStart(2,'0');
+}
+// 일차 계산은 날짜 성분으로 (서머타임 지역에서 하루 밀리는 것 방지)
+function dayNumOf(y, m, d){
+  var s = CHALLENGE_START_STR.split('-');
+  return Math.round((Date.UTC(y, m-1, d) - Date.UTC(+s[0], +s[1]-1, +s[2]))/86400000) + 1;
+}
+function kstDayNum(){
+  var k = kstNow();
+  return dayNumOf(k.getFullYear(), k.getMonth()+1, k.getDate());
+}
+// 기기 시간대가 한국이 아니면 해외로 간주
+function isOverseas(){ return new Date().getTimezoneOffset() !== -KST_OFFSET_MIN; }
+function kstClockText(){
+  var k = kstNow(), wd = ['일','월','화','수','목','금','토'][k.getDay()];
+  return (k.getMonth()+1)+'월 '+k.getDate()+'일('+wd+') '
+       + String(k.getHours()).padStart(2,'0')+':'+String(k.getMinutes()).padStart(2,'0');
+}
+// 현지와 한국의 시차 문구
+function kstDiffText(){
+  var diff = (-new Date().getTimezoneOffset() - KST_OFFSET_MIN)/60;  // 현지 - 한국 (시간)
+  if(diff === 0) return '';
+  var h = (diff===Math.floor(diff)) ? String(Math.abs(diff)) : Math.abs(diff).toFixed(1);
+  return diff > 0 ? ('현지가 한국보다 '+h+'시간 빠름') : ('현지가 한국보다 '+h+'시간 느림');
+}
+
 function isBeforeChallengeStart(){
-  var d=new Date();
-  var today=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-  return today < CHALLENGE_START_STR;
+  return kstTodayISO() < CHALLENGE_START_STR;
+}
+
+/* 해외 접속 안내 배너 (인증 화면) — 한국 시간을 함께 표시 */
+function renderOverseasNotice(){
+  var el = document.getElementById('overseasNotice');
+  if(!el) return;
+  if(!isOverseas()){ el.style.display='none'; el.innerHTML=''; return; }
+  el.style.display = 'block';
+  el.innerHTML =
+    '<div style="background:rgba(0,184,255,.09);border:1px solid rgba(0,184,255,.35);'
+    + 'border-radius:12px;padding:11px 13px;margin-bottom:12px;line-height:1.55">'
+      + '<div style="font-size:13px;font-weight:700;color:var(--accent2)">'
+        + '🌍 해외에서 접속 중'
+        + '<span style="font-weight:400;color:var(--muted);font-size:11.5px"> · '+kstDiffText()+'</span>'
+      + '</div>'
+      + '<div style="font-size:12.5px;color:var(--text);margin-top:5px">'
+        + '인증 날짜는 <b style="color:var(--accent2)">한국 시간</b> 기준이에요. '
+        + '아래 날짜는 이미 한국 기준으로 맞춰져 있습니다.'
+      + '</div>'
+      + '<div style="font-size:12.5px;color:var(--muted);margin-top:5px">'
+        + '지금 한국은 <b style="color:var(--text)">'+kstClockText()+'</b>'
+      + '</div>'
+    + '</div>';
 }
 var g_sessionPhotos  = {}; // {name_dateKey: [objectURL, ...]} - cert form용
 var g_urlTypeMap = {}; // {objectURL: mimeType} - 슬라이드 뷰어에서 동영상/사진 구분용
@@ -743,6 +804,7 @@ function switchTab(tab) {
   if (tab==='cert') {
     // cert 탭 진입 시 날짜 옵션(오늘/내일)을 최신으로 갱신 (하루 지나 앱을 계속 켜둔 경우 대비)
     populateCertDateOptions();
+    renderOverseasNotice();  // 해외 접속 안내 + 한국 시간 갱신
     checkAlreadyCertified(); // 최신 날짜 기준 인증완료 여부 재확인
     populateCertNameOptions(); // 이름 목록도 최신으로 (관리자는 전체 참여자 갱신)
 
@@ -792,9 +854,8 @@ function formatTodayDateStr(d){
   return (d.getMonth()+1)+'월 '+d.getDate()+'일';
 }
 (function(){
-  var start=new Date('2026-09-16T00:00:00');
-  var today=new Date(); today.setHours(0,0,0,0); start.setHours(0,0,0,0);
-  var dayNum=Math.floor((today-start)/86400000)+1;
+  var dayNum=kstDayNum();
+  var today=kstNow();
   var card=document.getElementById('todayCard'),
       meta=document.getElementById('todayMeta'), exEl=document.getElementById('todayEx'),
       altEl=document.getElementById('todayExAlt'), partnerEl=document.getElementById('todayPartnerStatus'),
@@ -843,7 +904,7 @@ function dateToDs(d){ return d.getFullYear()+'/'+(d.getMonth()+1)+'/'+d.getDate(
 function calcStreak(person, includeToday){
   if(!person || !person.byDate) return 0;
   var start = new Date(CHALLENGE_START_STR+'T00:00:00'); start.setHours(0,0,0,0);
-  var d = new Date(); d.setHours(0,0,0,0);
+  var d = kstNow(); d.setHours(0,0,0,0);
   if(!includeToday) d.setDate(d.getDate()-1);
   var streak = 0;
   while(d >= start){
@@ -871,9 +932,7 @@ function isL30Done(v){ return v===false; }
 
 // 오늘이 몇 일차인지
 function currentDayNum(){
-  var start = new Date(CHALLENGE_START_STR+'T00:00:00'); start.setHours(0,0,0,0);
-  var today = new Date(); today.setHours(0,0,0,0);
-  return Math.floor((today-start)/86400000)+1;
+  return kstDayNum();
 }
 
 /**
@@ -941,9 +1000,7 @@ function buildLast30Line(person, dayNum){
 function buildCheerMessage(){
   if(!g_myName || isBeforeChallengeStart()) return null;
 
-  var start = new Date(CHALLENGE_START_STR+'T00:00:00'); start.setHours(0,0,0,0);
-  var today = new Date(); today.setHours(0,0,0,0);
-  var dayNum = Math.floor((today-start)/86400000)+1;
+  var dayNum = kstDayNum();
   var p = allParticipants.find(function(x){ return x.name===g_myName; });
 
   if(dayNum < 1) return null;
@@ -1071,10 +1128,9 @@ function renderProgressRibbon(){
   if(!wrap) return;
   if(!g_myName || isBeforeChallengeStart()){ wrap.innerHTML=''; return; }
 
-  var start = new Date(CHALLENGE_START_STR+'T00:00:00');
-  var today = new Date(); today.setHours(0,0,0,0); start.setHours(0,0,0,0);
-  var dayNum = Math.floor((today-start)/86400000)+1;
+  var dayNum = kstDayNum();
   var elapsed = Math.max(0, Math.min(dayNum, 100));
+  var start = new Date(CHALLENGE_START_STR+'T00:00:00'); start.setHours(0,0,0,0);
 
   var person = allParticipants.find(function(p){ return p.name===g_myName; });
 
@@ -1161,9 +1217,7 @@ async function updatePartnerTodayStatus(){
 
 // 스플래시 화면: 계산은 순수 날짜 기반 (시트 로딩과 무관, 즉시 표시)
 function computeDayInfo(){
-  var start=new Date('2026-09-16T00:00:00');
-  var today=new Date(); today.setHours(0,0,0,0); start.setHours(0,0,0,0);
-  var dayNum=Math.floor((today-start)/86400000)+1;
+  var dayNum=kstDayNum();
   if(dayNum<1) return '🗓️ 9월 16일부터 시작!';
   if(dayNum>100) return '🏆 100일 달성! 수고하셨습니다';
   return '오늘 '+dayNum+'일차 · 💪 5세트 (311푸쉬업·무릎런지·매달리기)';
@@ -1187,7 +1241,7 @@ function hideSplash(){
 // 오늘 사진만 빠르게 미리 로드 (IndexedDB에 없으면 이 날짜만 Drive에서 조회)
 async function preloadTodayPhoto(){
   if(!g_myName){ return; }
-  var d = new Date();
+  var d = kstNow();
   var todayStr = d.getFullYear()+'/'+(d.getMonth()+1)+'/'+d.getDate();
   var key = g_myName+'_'+todayStr;
   var blobs = await loadPhotoDB(key);
@@ -1285,6 +1339,13 @@ function loadStatusAsync(){
       checkAlreadyCertified();
       // 데이터가 모두 준비된 뒤 개인별 맞춤 응원 메시지 (하루 1회)
       setTimeout(function(){ try{ showCheerPopup(); }catch(e){ dbg('응원메시지 오류: '+e.message,'err'); } }, 600);
+      try{
+        renderOverseasNotice();
+        if(isOverseas()){
+          dbg('해외 접속 감지 ('+kstDiffText()+') → 한국 시간 기준으로 동작','ok');
+          setInterval(renderOverseasNotice, 60000);  // 한국 시간 표시 갱신
+        }
+      }catch(e){}
       restoreFromDriveIfNeeded(); // 오늘/짝꿍 인증여부 데이터 로딩이 끝난 뒤에 시작
     });
 
@@ -1302,7 +1363,7 @@ function populateCertDateOptions(){
   var el = document.getElementById('certDate');
   if(!el) return;
   var prevValue = el.value;
-  var now = new Date();
+  var now = kstNow();
   var today = now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
   var ydDate = new Date(now); ydDate.setDate(ydDate.getDate()-1);
   var yesterday = ydDate.getFullYear()+'-'+String(ydDate.getMonth()+1).padStart(2,'0')+'-'+String(ydDate.getDate()).padStart(2,'0');
@@ -1347,7 +1408,7 @@ function autoSelectYesterdayIfMissed(){
   if(!allParticipants.length) return;   // 시트 데이터 로딩 전에는 판단 불가
   if(isBeforeChallengeStart()) return;  // 챌린지 시작 전
 
-  var yd = new Date(); yd.setDate(yd.getDate()-1);
+  var yd = kstNow(); yd.setDate(yd.getDate()-1);
   var ydValue = yd.getFullYear()+'-'+String(yd.getMonth()+1).padStart(2,'0')+'-'+String(yd.getDate()).padStart(2,'0');
   if(ydValue < CHALLENGE_START_STR) return; // 어제가 챌린지 시작일 이전(=1일차)
 
@@ -1607,7 +1668,7 @@ async function submitCert(){
   if(!nv){showCertStatus('err','✏️ 이름을 입력해주세요.');return;}
 
   // 인증 제출 순간에 날짜 재검증: 오늘 또는 어제만 허용
-  var nowChk = new Date();
+  var nowChk = kstNow();
   var todayChk = nowChk.getFullYear()+'-'+String(nowChk.getMonth()+1).padStart(2,'0')+'-'+String(nowChk.getDate()).padStart(2,'0');
   var ydChk = new Date(nowChk); ydChk.setDate(ydChk.getDate()-1);
   var yesterdayChk = ydChk.getFullYear()+'-'+String(ydChk.getMonth()+1).padStart(2,'0')+'-'+String(ydChk.getDate()).padStart(2,'0');
@@ -1742,7 +1803,7 @@ function loadFromCache(){
     updateStatPeople(); // 등록 인원(짝꿍 명단) 기준으로 표시
     document.getElementById('statToday').textContent  = g_todayEntries.length;
     // 단, 오늘 날짜가 바뀌었으면 캐시 무효
-    var realToday = (function(){var d=new Date();return d.getFullYear()+'/'+(d.getMonth()+1)+'/'+d.getDate();})();
+    var realToday = (function(){var d=kstNow();return d.getFullYear()+'/'+(d.getMonth()+1)+'/'+d.getDate();})();
     if(realToday !== obj.todayStr){ sessionStorage.removeItem(CACHE_KEY); return false; }
     renderChart(); renderTable(); updateCertRestStatus(); updateCertBlackKnightStatus();
     setDataReady(true);
@@ -1883,10 +1944,9 @@ function processSheetData(table){
   if(nameCol<0)nameCol=2; if(dateCol<0)dateCol=1; if(restCol<0)restCol=3; if(tsCol<0)tsCol=0;
   dbg('컬럼: 이름='+nameCol+' 날짜='+dateCol+' 휴식='+restCol+' ts='+tsCol,'ok');
 
-  // 시작일 / 오늘
-  var start=new Date('2026-09-16');start.setHours(0,0,0,0);
-  var today=new Date();today.setHours(0,0,0,0);
-  g_elapsed=Math.min(Math.floor((today-start)/86400000)+1,100);
+  // 시작일 / 오늘 (한국 시간 기준)
+  var today=kstNow();today.setHours(0,0,0,0);
+  g_elapsed=Math.min(kstDayNum(),100);
   g_todayStr=d2s(today);
   dbg('elapsed='+g_elapsed+' today='+g_todayStr,'ok');
 
@@ -2171,8 +2231,8 @@ async function searchPersonal(){
   }
   if(!p){document.getElementById('personalResult').innerHTML='<div class="no-result" style="padding:32px"><div style="font-size:28px;margin-bottom:10px">⛔</div><div style="font-size:15px;font-weight:700;color:var(--text);margin-bottom:6px">참여 인원이 아닙니다.</div><div style="font-size:12px;color:var(--muted)">'+name+'</div></div>';return;}
 
-  var start=new Date('2026-09-16');start.setHours(0,0,0,0);
-  var today=new Date();today.setHours(0,0,0,0);
+  var start=new Date(CHALLENGE_START_STR+'T00:00:00');start.setHours(0,0,0,0);
+  var today=kstNow();today.setHours(0,0,0,0);
 
   // DB에서 이 사람의 사진 키 목록 가져오기
   // Drive 재조회 금지: searchPersonal에서 Drive 재조회 시 삭제된 사진이 복원됨
@@ -3693,7 +3753,7 @@ function showTodayPopup(){
     openModal('오늘 인증 현황','<div style="text-align:center;padding:32px;color:var(--muted)">아직 오늘 인증한 사람이 없어요</div>');
     return;
   }
-  var today=new Date();
+  var today=kstNow();
   var titleDate=today.getFullYear()+'. '+(today.getMonth()+1)+'. '+today.getDate()+'.';
   var html=g_todayEntries.map(function(e,i){
     var restBadge=e.isRest?'<span style="font-size:11px;color:#ff8fa3;margin-left:6px">휴식권</span>':'';
