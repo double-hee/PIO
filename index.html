@@ -1001,6 +1001,8 @@ function buildCheerMessage(){
   if(!g_myName || isBeforeChallengeStart()) return null;
 
   var dayNum = kstDayNum();
+  var start = new Date(CHALLENGE_START_STR+'T00:00:00'); start.setHours(0,0,0,0);
+  var today = kstNow(); today.setHours(0,0,0,0);
   var p = allParticipants.find(function(x){ return x.name===g_myName; });
 
   if(dayNum < 1) return null;
@@ -1945,6 +1947,7 @@ function processSheetData(table){
   dbg('컬럼: 이름='+nameCol+' 날짜='+dateCol+' 휴식='+restCol+' ts='+tsCol,'ok');
 
   // 시작일 / 오늘 (한국 시간 기준)
+  var start=new Date(CHALLENGE_START_STR+'T00:00:00');start.setHours(0,0,0,0);
   var today=kstNow();today.setHours(0,0,0,0);
   g_elapsed=Math.min(kstDayNum(),100);
   g_todayStr=d2s(today);
