@@ -634,6 +634,16 @@ function isBeforeChallengeStart(){
   return kstTodayISO() < CHALLENGE_START_STR;
 }
 
+/* 챌린지 종료 (100일차가 지났는지) */
+var CHALLENGE_TOTAL_DAYS = 100;
+function isAfterChallengeEnd(){ return kstDayNum() > CHALLENGE_TOTAL_DAYS; }
+// 100일차(마지막 날)의 Date — 개인조회 등에서 그 이후 날짜를 만들지 않도록
+function challengeEndDate(){
+  var d = new Date(CHALLENGE_START_STR+'T00:00:00'); d.setHours(0,0,0,0);
+  d.setDate(d.getDate() + CHALLENGE_TOTAL_DAYS - 1);
+  return d;
+}
+
 /* 해외 접속 안내 배너 (인증 화면) — 한국 시간을 함께 표시 */
 function renderOverseasNotice(){
   var el = document.getElementById('overseasNotice');
@@ -1606,6 +1616,12 @@ function checkAlreadyCertified(){
     btn.style.opacity='0.5'; btn.style.cursor='not-allowed';
     return true;
   }
+  if(isAfterChallengeEnd()){
+    btn.disabled=true;
+    btn.innerHTML='<span>🏁</span> 100일 챌린지 종료';
+    btn.style.opacity='0.5'; btn.style.cursor='not-allowed';
+    return true;
+  }
   if(!dv || !nv){
     btn.disabled=false; btn.innerHTML='<span>💪</span> 인증 제출하기';
     btn.style.opacity=''; btn.style.cursor='';
@@ -1670,6 +1686,12 @@ async function submitCert(){
   if(!nv){showCertStatus('err','✏️ 이름을 입력해주세요.');return;}
 
   // 인증 제출 순간에 날짜 재검증: 오늘 또는 어제만 허용
+  if(isAfterChallengeEnd()){
+    showCertStatus('err','🏁 100일 챌린지가 종료되어 인증을 받지 않습니다.');
+    showToast('🏁 챌린지가 종료되었습니다.');
+    checkAlreadyCertified();
+    return;
+  }
   var nowChk = kstNow();
   var todayChk = nowChk.getFullYear()+'-'+String(nowChk.getMonth()+1).padStart(2,'0')+'-'+String(nowChk.getDate()).padStart(2,'0');
   var ydChk = new Date(nowChk); ydChk.setDate(ydChk.getDate()-1);
@@ -1748,7 +1770,18 @@ async function submitCert(){
   clearCache();
   localStorage.setItem('pio_name',nv);
   var usedBK = blackKnightChecked;
-  var bkPartner = usedBK ? (g_partnerName || null) : null;
+  // 실시로 기록될 사람은 '제출한 이름(nv)'의 짝꿍이어야 한다.
+  // g_partnerName(=로그인한 내 짝꿍)을 쓰면 짝꿍 이름으로 신청했을 때
+  // 신청자 본인에게 '흑기사 실시'가 붙어버린다.
+  var bkPartner = null;
+  if(usedBK){
+    try {
+      var bkPairs = await getNamePairs();
+      var bkMine = bkPairs.find(function(x){ return x.name===nv; });
+      bkPartner = bkMine ? (bkMine.partner || null) : null;
+    } catch(e){}
+    if(!bkPartner && nv === g_myName) bkPartner = g_partnerName || null;
+  }
   showCertStatus('ok', usedBK
     ? '✅ 흑기사권 신청 완료! ('+ (bkPartner||'짝꿍') +'님이 대신 실시로 기록됩니다)'
     : '✅ 인증 완료! 오늘도 고생하셨어요 💪');
@@ -2236,6 +2269,9 @@ async function searchPersonal(){
 
   var start=new Date(CHALLENGE_START_STR+'T00:00:00');start.setHours(0,0,0,0);
   var today=kstNow();today.setHours(0,0,0,0);
+  // 100일차가 지나면 그 이후 날짜는 표시하지 않음 (미완료로 잡히지 않게)
+  var endDate=challengeEndDate();
+  if(today>endDate) today=endDate;
 
   // DB에서 이 사람의 사진 키 목록 가져오기
   // Drive 재조회 금지: searchPersonal에서 Drive 재조회 시 삭제된 사진이 복원됨
