@@ -7,7 +7,10 @@
    [최초 설정]
    1. 이 파일 전체를 Apps Script 편집기에 붙여넣기 (기존 Code.gs 내용은 지움)
    2. 프로젝트 설정 → 스크립트 속성 → CODE_KEY 에 열쇠(hex 64자) 입력
-   3. 배포 → 배포 관리 → 연필 → 새 버전 → 배포
+   3. appsscript.json 의 oauthScopes 에 아래 범위 추가 (없으면 외부 요청 거부됨)
+      "https://www.googleapis.com/auth/script.external_request"
+   4. 코드불러오기테스트 실행 → 권한 승인
+   5. 배포 → 배포 관리 → 연필 → 새 버전 → 배포
    ══════════════════════════════════════════════════════════════ */
 
 var GAS_BASE   = 'https://double-hee.github.io/PIO/gas/';
