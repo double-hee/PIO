@@ -440,7 +440,11 @@
             </div>
           </div>
         </div>
-        <button class="cbtn" id="certBtn" onclick="submitCert()"><span>💪</span> 인증 제출하기</button>
+        <div id="certBtnRow" style="display:flex;gap:8px">
+          <button class="cbtn" id="certBtn" onclick="submitCert()" style="flex:1;min-width:0"><span>💪</span> 인증 제출하기</button>
+          <button class="cbtn" id="bkPerformBtn" onclick="performBlackKnight()" style="flex:1;min-width:0;display:none;background:linear-gradient(90deg,#8b6ff0,#b39cff);color:#15102e"><span>🥷</span> 흑기사 인증</button>
+        </div>
+        <div id="bkPerformHint" style="display:none;font-size:11.5px;color:var(--muted);text-align:center;margin-top:6px"></div>
         <div class="cstatus" id="certStatus"></div>
 
         <!-- 사진/동영상 등록 (내 이름일 때만 표시) -->
@@ -925,6 +929,45 @@ function calcStreak(person, includeToday){
   return streak;
 }
 
+/* ══════════ 흑기사: 신청 → 짝꿍 실시로 완료 ══════════
+   '흑기사신청'만으로는 인증이 되지 않는다. 짝꿍이 같은 날 '흑기사실시'를
+   눌러야 비로소 신청자의 그날 인증이 완료된 것으로 본다. */
+var g_partnerMap = {};   // {이름: 짝꿍이름} — 렌더 중 동기 조회용
+function buildPartnerMap(){
+  var m = {};
+  (g_namePairs||[]).forEach(function(x){ if(x && x.name) m[x.name] = x.partner || ''; });
+  g_partnerMap = m;
+}
+function partnerOf(name){
+  if(g_partnerMap[name] !== undefined) return g_partnerMap[name];
+  if(name === g_myName) return g_partnerName || '';
+  return '';
+}
+// 그 사람이 해당 날짜에 흑기사를 신청했는가
+function hasBkApply(p, ds){ return !!(p && p.byDate && p.byDate[ds] === 'bk-apply'); }
+// 그 사람이 해당 날짜에 흑기사를 실시했는가
+function hasBkPerform(p, ds){ return !!(p && p.bkPerform && p.bkPerform[ds]); }
+// 신청이 짝꿍 실시로 채워졌는가 (= 인증 완료)
+function isBkFulfilled(name, ds){
+  var pt = partnerOf(name);
+  if(!pt) return false;
+  var pp = allParticipants.find(function(x){ return x.name === pt; });
+  return hasBkPerform(pp, ds);
+}
+// 신청했지만 아직 짝꿍이 실시하지 않음 (= 대기)
+function isBkPending(p, ds){
+  return hasBkApply(p, ds) && !isBkFulfilled(p.name, ds);
+}
+// 그날 본인 인증이 완료되었는가 (실시 / 휴식권 / 채워진 흑기사)
+// 흑기사 '실시'는 짝꿍을 위한 기록이라 본인 인증으로 치지 않는다.
+function isOwnCertDone(p, ds){
+  if(!p || !p.byDate || !p.byDate.hasOwnProperty(ds)) return false;
+  var v = p.byDate[ds];
+  if(v === false || v === true) return true;          // 실시 / 휴식권
+  if(v === 'bk-apply') return isBkFulfilled(p.name, ds);
+  return false;
+}
+
 /* ══════════ LAST 30 (71~100일차 연속 달성 이벤트) ══════════ */
 var L30_START_DAY = 71;   // 시작 일차
 var L30_DAYS      = 30;   // 연속 목표
@@ -1005,6 +1048,39 @@ function buildLast30Line(person, dayNum){
                     : ('LAST 30은 '+l.gapDay+'일차에서 아쉽게 끊겼어요'),
     sub: remain>0 ? '연속은 아쉽지만 종합 기록은 계속 쌓여요.<br>남은 '+remain+'일, 끝까지 같이 달려요 💪'
                   : '끝까지 함께해 주셔서 고맙습니다 💪' };
+}
+
+// 접속 안내창에 붙일 흑기사 현황 (신청자/수신자 양쪽)
+function buildBlackKnightLines(){
+  var out = [];
+  if(!g_myName) return out;
+  var ds = g_todayStr;
+  var me = allParticipants.find(function(x){ return x.name === g_myName; });
+  var pt = partnerOf(g_myName);
+  var ptP = pt ? allParticipants.find(function(x){ return x.name === pt; }) : null;
+
+  // ① 내가 신청한 경우
+  if(hasBkApply(me, ds)){
+    if(isBkFulfilled(g_myName, ds)){
+      out.push({tone:'ok', text:'✅ '+pt+'님이 대신 운동해 주셨어요',
+        sub:'흑기사 인증이 완료되어 오늘 기록이 채워졌어요.'});
+    } else {
+      out.push({tone:'warn', text:'⏳ 아직 오늘 인증이 완료되지 않았어요',
+        sub:(pt||'짝꿍')+'님이 <b>흑기사 인증</b>을 눌러야 오늘 기록이 채워져요.<br>'
+            +'오늘 안에 인증되지 않으면 미실시로 남습니다.'});
+    }
+  }
+  // ② 짝꿍이 나에게 신청한 경우
+  if(hasBkApply(ptP, ds)){
+    if(hasBkPerform(me, ds)){
+      out.push({tone:'bk', text:'🥷 '+pt+'님 대신 흑기사 인증을 완료했어요',
+        sub:'본인 운동 인증은 따로 하셔야 해요.'});
+    } else {
+      out.push({tone:'bk', text:'🥷 '+pt+'님이 흑기사를 신청했어요',
+        sub:'대신 운동해 주셨다면 인증 화면에서 <b>흑기사 인증</b>을 눌러주세요.'});
+    }
+  }
+  return out;
 }
 
 function buildCheerMessage(){
@@ -1109,6 +1185,18 @@ function showCheerPopup(){
 
   localStorage.setItem(todayKey,'1');
 
+  // 흑기사 현황 줄
+  var bkHtml = '';
+  try {
+    buildBlackKnightLines().forEach(function(ln){
+      var col = ln.tone==='warn' ? '#ffa726' : (ln.tone==='bk' ? '#b39cff' : 'var(--accent)');
+      bkHtml += '<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);'
+        + 'font-size:14px;font-weight:700;color:'+col+'">'+ln.text
+        + '<span style="display:block;font-size:12px;font-weight:400;color:var(--muted);margin-top:5px;line-height:1.6">'
+        + ln.sub+'</span></div>';
+    });
+  } catch(e){}
+
   // LAST 30 현황 한 줄 덧붙이기
   var l30Html = '';
   try {
@@ -1128,6 +1216,7 @@ function showCheerPopup(){
       + '<div style="font-size:44px;line-height:1;margin-bottom:12px">'+msg.icon+'</div>'
       + '<div style="font-size:18px;font-weight:800;color:var(--accent);margin-bottom:10px">'+msg.title+'</div>'
       + '<div style="font-size:14px;color:var(--text);line-height:1.7">'+msg.body+'</div>'
+      + bkHtml
       + l30Html
       + '<button onclick="closeModal()" style="width:100%;margin-top:20px;padding:13px;border-radius:12px;border:none;background:linear-gradient(135deg,var(--accent),#00b8ff);color:#091510;font-family:\'Noto Sans KR\',sans-serif;font-size:15px;font-weight:700;cursor:pointer">확인</button>'
     + '</div>';
@@ -1543,42 +1632,200 @@ function toggleRest() {
 var blackKnightChecked = false;
 var g_blackKnightUsed  = false; // 현재 사용자(신청자로서) 흑기사권 사용 여부
 var g_blackKnightDate  = null;
+var g_bkAppliedHere = false; // 선택한 날짜에 흑기사를 신청한 상태인가
+var g_bkLocked      = false; // 짝꿍이 이미 실시해서 취소 불가
 
+function currentCertDs(){
+  var el = document.getElementById('certDate');
+  if(!el || !el.value) return g_todayStr;
+  var q = el.value.split('-').map(Number);
+  return q[0]+'/'+q[1]+'/'+q[2];
+}
+function currentCertName(){
+  var el = document.getElementById('certName');
+  var v = el && el.value ? el.value.trim() : '';
+  return v || (localStorage.getItem('pio_name') || '').trim();
+}
+
+// 선택된 이름+날짜 기준으로 흑기사 체크박스 상태를 다시 그린다
 function updateCertBlackKnightStatus(){
-  var name = (localStorage.getItem('pio_name') || '').trim();
-  if (!name || !allParticipants.length) return;
-  var p = allParticipants.find(function(x){ return x.name === name; });
-  if (!p) return;
-  g_blackKnightUsed = !!p.blackKnightUsed;
-  g_blackKnightDate = p.blackKnightDate || null;
-  if (g_blackKnightUsed) applyBlackKnightDisabled();
-}
-
-function applyBlackKnightDisabled(){
-  var row = document.getElementById('bkRow');
-  var cb  = document.getElementById('bkCb');
+  var name = currentCertName();
+  var row = document.getElementById('bkRow'), cb = document.getElementById('bkCb');
   if(!row || !cb) return;
-  row.style.opacity = '0.45';
-  row.style.cursor  = 'not-allowed';
-  cb.style.background = '#333';
-  cb.style.borderColor = '#444';
   var title = row.querySelector('.rest-title');
-  if (title) title.textContent = '🥷 흑기사권 사용 불가';
+  var ds = currentCertDs();
+  var p = allParticipants.find(function(x){ return x.name === name; });
+
+  var appliedHere = hasBkApply(p, ds);                       // 이 날짜에 신청함
+  var fulfilled   = appliedHere && isBkFulfilled(name, ds);  // 짝꿍이 실시해 줌
+  var appliedElse = !!(p && p.blackKnightApplied) && !appliedHere;
+
+  g_blackKnightUsed = appliedElse;                 // 다른 날 이미 써서 더는 못 씀
+  g_blackKnightDate = (p && p.blackKnightDate) || null;
+  g_bkAppliedHere   = appliedHere;
+  g_bkLocked        = fulfilled;
+
+  // 체크 표시
+  blackKnightChecked = appliedHere;
+  row.classList.toggle('checked', appliedHere);
+  cb.classList.toggle('checked', appliedHere);
+
+  // 모양 초기화
+  row.style.opacity=''; row.style.cursor='pointer';
+  cb.style.background=''; cb.style.borderColor='';
+  if(title) title.textContent = '🥷 흑기사권';
+
+  if(appliedElse){
+    applyBlackKnightDisabled();
+  } else if(fulfilled){
+    row.style.cursor='not-allowed';
+    if(title) title.textContent = '🥷 흑기사권 🔒';
+  }
+  updateBkPerformBtn();
 }
 
-function toggleBlackKnight(){
-  if (isBeforeChallengeStart()) return; // 챌린지 시작 전에는 반응 없음
-  if (g_blackKnightUsed) return; // 흑기사권 행에 이미 안내 표시됨
-  if(restChecked){ showToast('휴식권과 흑기사권은 동시에 사용할 수 없어요.'); return; }
-  if(!blackKnightChecked){
-    if(!confirm('짝꿍 허락 필요! 짝꿍 운동 실시 확인 후 체크할 것! 100일 중 1번 사용 가능!\n\n정말 사용하시겠습니까?')) return;
-  } else {
-    showToast('흑기사권 사용이 취소되었습니다.');
+// 짝꿍이 나에게 흑기사를 신청했으면 '흑기사 인증' 버튼을 띄운다
+function updateBkPerformBtn(){
+  var btn = document.getElementById('bkPerformBtn');
+  var hint = document.getElementById('bkPerformHint');
+  if(!btn) return;
+  var me = currentCertName();
+  var ds = currentCertDs();
+  var pt = partnerOf(me);
+  var meP = allParticipants.find(function(x){ return x.name === me; });
+  var ptP = pt ? allParticipants.find(function(x){ return x.name === pt; }) : null;
+
+  var incoming = hasBkApply(ptP, ds);        // 짝꿍이 그날 신청함
+  var didIt    = hasBkPerform(meP, ds);      // 내가 이미 실시함
+
+  if(!incoming){
+    btn.style.display='none';
+    if(hint) hint.style.display='none';
+    return;
   }
-  blackKnightChecked = !blackKnightChecked;
-  document.getElementById('bkRow').classList.toggle('checked', blackKnightChecked);
-  document.getElementById('bkCb').classList.toggle('checked', blackKnightChecked);
+  btn.style.display='';
+  if(didIt){
+    btn.disabled = true;
+    btn.innerHTML = '<span>🥷</span> 흑기사 인증 완료';
+    btn.style.background=''; btn.style.color='';
+    btn.style.opacity='0.55'; btn.style.cursor='default';
+    if(hint) hint.style.display='none';
+  } else {
+    btn.disabled = false;
+    btn.innerHTML = '<span>🥷</span> 흑기사 인증';
+    btn.style.background='linear-gradient(90deg,#8b6ff0,#b39cff)';
+    btn.style.color='#15102e'; btn.style.opacity=''; btn.style.cursor='pointer';
+    if(hint){ hint.style.display='block';
+      hint.textContent = '🥷 흑기사 인증 = '+pt+'님 대신 운동해 준 경우에만'; }
+  }
 }
+
+async function toggleBlackKnight(){
+  if (isBeforeChallengeStart()) return;
+  if (isAfterChallengeEnd()) { showToast('🏁 챌린지가 종료되었습니다.'); return; }
+
+  // ① 짝꿍이 이미 실시 → 취소 불가
+  if (g_bkLocked){
+    var pt0 = partnerOf(currentCertName());
+    showToast('🔒 '+(pt0||'짝꿍')+'님이 이미 흑기사 인증을 해서 취소할 수 없어요.');
+    return;
+  }
+  // ② 이 날짜에 신청한 상태 → 체크 해제 = 신청 취소
+  if (g_bkAppliedHere){
+    if(!confirm('흑기사 신청을 취소할까요?\n\n취소하면 흑기사권을 다시 쓸 수 있습니다.')) return;
+    await cancelBlackKnightReq();
+    return;
+  }
+  // ③ 다른 날 이미 사용 → 불가
+  if (g_blackKnightUsed) return;
+  if (restChecked){ showToast('휴식권과 흑기사권은 동시에 사용할 수 없어요.'); return; }
+
+  // ④ 새 신청 체크 (실제 제출은 '인증 제출하기' 버튼에서)
+  if(!confirm('짝꿍 허락 필요! 짝꿍이 대신 운동하고 흑기사 인증을 눌러야 완료됩니다!\n100일 중 1번 사용 가능!\n\n정말 사용하시겠습니까?')) return;
+  blackKnightChecked = true;
+  document.getElementById('bkRow').classList.add('checked');
+  document.getElementById('bkCb').classList.add('checked');
+}
+
+// 흑기사 신청 취소 요청
+async function cancelBlackKnightReq(){
+  var name = currentCertName(), ds = currentCertDs();
+  var q = ds.split('/').map(Number);
+  showCertStatus('load','취소 중...');
+  try{
+    var res = await fetch(DRIVE_SCRIPT_URL, {
+      method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body: JSON.stringify({action:'cancelBlackKnight', name:name, year:q[0], month:q[1], day:q[2]})
+    });
+    var j = await res.json();
+    if(!j.success){
+      showCertStatus('err','⛔ '+(j.error||'취소 실패'));
+      if(j.performed){ showToast('🔒 짝꿍이 이미 흑기사 인증을 했습니다.'); }
+      clearCache(); return;
+    }
+    // 로컬 반영
+    var p = allParticipants.find(function(x){ return x.name===name; });
+    if(p && p.byDate) delete p.byDate[ds];
+    if(p) recalcPersonStats(p);
+    blackKnightChecked = false;
+    clearCache();
+    showCertStatus('ok','🥷 흑기사 신청을 취소했습니다.');
+    showToast('🥷 흑기사 신청이 취소되었습니다.');
+    dbg('흑기사 신청 취소: '+name+' '+ds,'ok');
+    refreshAfterCertChange();
+  }catch(e){
+    showCertStatus('err','⛔ 취소 중 오류: '+e.message);
+  }
+}
+
+// 흑기사 인증 (짝꿍 대신 운동해 줌)
+async function performBlackKnight(){
+  var me = currentCertName(), ds = currentCertDs();
+  var pt = partnerOf(me);
+  if(!pt){ showToast('짝꿍 정보를 찾을 수 없습니다.'); return; }
+  if(!confirm(pt+'님 대신 운동하셨나요?\n\n흑기사 인증을 하면 '+pt+'님의 오늘 인증이 완료됩니다.')) return;
+  var q = ds.split('/').map(Number);
+  var btn = document.getElementById('bkPerformBtn');
+  if(btn){ btn.disabled=true; btn.innerHTML='<span>⏳</span> 처리 중...'; }
+  showCertStatus('load','흑기사 인증 중...');
+  try{
+    var res = await fetch(DRIVE_SCRIPT_URL, {
+      method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body: JSON.stringify({action:'performBlackKnight', name:me, year:q[0], month:q[1], day:q[2]})
+    });
+    var j = await res.json();
+    if(!j.success){
+      showCertStatus('err','⛔ '+(j.error||'흑기사 인증 실패'));
+      clearCache(); updateBkPerformBtn(); return;
+    }
+    // 로컬 반영: 나의 실시 기록 + 짝꿍 인증 완료
+    var meP = getOrCreateParticipant(me);
+    meP.bkPerform[ds] = true; recalcPersonStats(meP);
+    var ptP = allParticipants.find(function(x){ return x.name===pt; });
+    if(ptP) recalcPersonStats(ptP);
+    clearCache();
+    showCertStatus('ok','🥷 흑기사 인증 완료! '+pt+'님의 기록이 채워졌어요.');
+    showToast('🥷 흑기사 인증 완료! 짝꿍 기록이 채워졌어요');
+    dbg('흑기사 실시: '+me+' → '+pt+' '+ds,'ok');
+    refreshAfterCertChange();
+  }catch(e){
+    showCertStatus('err','⛔ 흑기사 인증 중 오류: '+e.message);
+  }finally{
+    updateBkPerformBtn();
+  }
+}
+
+// 인증 상태가 바뀐 뒤 화면 일괄 갱신
+function refreshAfterCertChange(){
+  try{ renderTable(); }catch(e){}
+  try{ renderChart(); }catch(e){}
+  try{ renderProgressRibbon(); }catch(e){}
+  try{ recalcTodayEntries(); }catch(e){}
+  try{ updatePartnerTodayStatus(); }catch(e){}
+  try{ checkAlreadyCertified(); }catch(e){}
+  try{ updateCertRestStatus(); updateCertBlackKnightStatus(); }catch(e){}
+}
+
 
 // 간단한 토스트 알림
 function showToast(msg){
@@ -1647,15 +1894,32 @@ function checkAlreadyCertified(){
     // 본인의 당일 인증은 아직이므로 계속 인증 가능해야 함
     if(val !== 'bk-perform'){
       btn.disabled=true;
-      btn.innerHTML = val==='bk-apply' ? '<span>🥷</span> 흑기사 신청 완료'
-        : val===true ? '<span>🌴</span> 휴식권 사용'
-        : '<span>✅</span> 인증 완료';
-      btn.style.opacity='0.6'; btn.style.cursor='not-allowed';
+      if(val==='bk-apply'){
+        // 짝꿍이 실시해 줘야 비로소 인증 완료. 그 전까지는 대기 중.
+        if(isBkFulfilled(nv, dateKey)){
+          btn.innerHTML='<span>✅</span> 인증 완료';
+          btn.style.opacity='0.6'; btn.style.cursor='not-allowed';
+          btn.style.background=''; btn.style.color='';
+        } else {
+          btn.innerHTML='<span>⏳</span> 짝꿍 인증 대기 중';
+          btn.style.opacity='1'; btn.style.cursor='not-allowed';
+          btn.style.background='rgba(255,167,38,.14)';
+          btn.style.color='#ffa726';
+          btn.style.boxShadow='inset 0 0 0 1px rgba(255,167,38,.5)';
+        }
+      } else {
+        btn.innerHTML = val===true ? '<span>🌴</span> 휴식권 사용' : '<span>✅</span> 인증 완료';
+        btn.style.opacity='0.6'; btn.style.cursor='not-allowed';
+        btn.style.background=''; btn.style.color=''; btn.style.boxShadow='';
+      }
+      updateBkPerformBtn();
       return true;
     }
   }
   btn.disabled=false; btn.innerHTML='<span>💪</span> 인증 제출하기';
   btn.style.opacity=''; btn.style.cursor='';
+  btn.style.background=''; btn.style.color=''; btn.style.boxShadow='';
+  updateBkPerformBtn();
   return false;
 }
 
@@ -1770,34 +2034,17 @@ async function submitCert(){
   clearCache();
   localStorage.setItem('pio_name',nv);
   var usedBK = blackKnightChecked;
-  // 실시로 기록될 사람은 '제출한 이름(nv)'의 짝꿍이어야 한다.
-  // g_partnerName(=로그인한 내 짝꿍)을 쓰면 짝꿍 이름으로 신청했을 때
-  // 신청자 본인에게 '흑기사 실시'가 붙어버린다.
-  var bkPartner = null;
-  if(usedBK){
-    try {
-      var bkPairs = await getNamePairs();
-      var bkMine = bkPairs.find(function(x){ return x.name===nv; });
-      bkPartner = bkMine ? (bkMine.partner || null) : null;
-    } catch(e){}
-    if(!bkPartner && nv === g_myName) bkPartner = g_partnerName || null;
-  }
-  showCertStatus('ok', usedBK
-    ? '✅ 흑기사권 신청 완료! ('+ (bkPartner||'짝꿍') +'님이 대신 실시로 기록됩니다)'
-    : '✅ 인증 완료! 오늘도 고생하셨어요 💪');
+  var bkPartner = usedBK ? partnerOf(nv) : null;
 
-  var found2=allParticipants.find(function(p){return p.name===nv;});
-  if(found2){
-    if(!found2.byDate) found2.byDate={};
-    found2.byDate[dateKey]= usedBK ? 'bk-apply' : !!restChecked;
-  }
-  if(usedBK && bkPartner){
-    var partnerP = allParticipants.find(function(p){return p.name===bkPartner;});
-    if(partnerP){
-      if(!partnerP.bkPerform) partnerP.bkPerform={};
-      partnerP.bkPerform[dateKey]=true; // 본인 인증과 별개로 보관
-    }
-  }
+  // 흑기사는 '신청'일 뿐, 짝꿍이 흑기사 인증을 눌러야 완료된다.
+  showCertStatus('ok', usedBK
+    ? '🥷 흑기사권 신청 완료! '+(bkPartner||'짝꿍')+'님이 흑기사 인증을 눌러야 처리됩니다.'
+    : '✅ 인증 완료! 오늘도 고생하셨어요 💪');
+  if(usedBK) showToast('🥷 흑기사권 신청 완료 — 짝꿍이 인증해야 처리됩니다');
+
+  var found2=getOrCreateParticipant(nv);
+  found2.byDate[dateKey]= usedBK ? 'bk-apply' : !!restChecked;
+  recalcPersonStats(found2);
   // 제출 후 체크 상태 초기화
   restChecked=false; blackKnightChecked=false;
   // 체크박스 UI도 해제 상태로 복구
@@ -2041,9 +2288,11 @@ function processSheetData(table){
   dbg('행 파싱 완료 - 유효:'+parseOk+' 오류:'+parseErr+' 사람:'+Object.keys(personMap).length+'명','ok');
 
   // 참가자별 통계 계산 (recalcPersonStats 공용 함수 사용 → 관리자 수정 시와 동일 로직)
+  // 흑기사 완료 판정은 짝꿍 데이터를 봐야 하므로, 배열을 먼저 채운 뒤 통계를 낸다
   allParticipants=Object.values(personMap).map(function(p){
-    return recalcPersonStats({name:p.name,byDate:p.byDate,bkPerform:p.bkPerform||{}});
+    return {name:p.name, byDate:p.byDate, bkPerform:p.bkPerform||{}};
   });
+  allParticipants.forEach(function(p){ recalcPersonStats(p); });
 
   dbg('참가자 통계 계산 완료: '+allParticipants.length+'명','ok');
   // 가나다순 정렬
@@ -2144,8 +2393,11 @@ function recalcPersonStats(p){
   var restDates=dates.filter(function(d){return p.byDate[d]===true;});
   var bkApplyDates=dates.filter(function(d){return p.byDate[d]==='bk-apply';});
   var bkPerformDates=Object.keys(p.bkPerform);
+  // 짝꿍이 실제로 실시해 준 신청만 인증으로 인정 (나머지는 대기)
+  var bkDoneDates=bkApplyDates.filter(function(d){ return isBkFulfilled(p.name, d); });
+  var bkPendingDates=bkApplyDates.filter(function(d){ return !isBkFulfilled(p.name, d); });
   var rc=Math.min(restDates.length,1);
-  var bkc=Math.min(bkApplyDates.length,1);
+  var bkc=Math.min(bkDoneDates.length,1);
   var wc=workoutDates.length;
   p.workout=wc;
   p.rest=rc;
@@ -2154,13 +2406,17 @@ function recalcPersonStats(p){
   p.pct=g_elapsed>0?Math.round(p.total/g_elapsed*100):0;
   p.restUsed=restDates.length>0;
   p.restDate=restDates.length>0?formatDisp(sortDsAsc(restDates)[0]):null;
-  p.blackKnightUsed=bkApplyDates.length>0;
-  p.blackKnightDate=bkApplyDates.length>0?formatDisp(sortDsAsc(bkApplyDates)[0]):null;
+  // 현황표 🥷 컬럼 = 완료된 흑기사만. 티켓 소진(체크박스 잠금)은 대기 포함.
+  p.blackKnightUsed=bkDoneDates.length>0;
+  p.blackKnightDate=bkDoneDates.length>0?formatDisp(sortDsAsc(bkDoneDates)[0]):null;
+  p.blackKnightApplied=bkApplyDates.length>0;      // 신청 이력(대기 포함) — 1회 제한용
+  p.blackKnightPending=bkPendingDates.length>0;
+  p.blackKnightPendingDates=bkPendingDates;
   p.blackKnightApplyDates=bkApplyDates;
   p.blackKnightPerformDates=bkPerformDates;
   var s=sortDsAsc(dates);
   p.lastDate=s.length?formatDisp(s[s.length-1]):'-';
-  p.todayDone=p.byDate.hasOwnProperty(g_todayStr);
+  p.todayDone=isOwnCertDone(p, g_todayStr);
   return p;
 }
 // 이름으로 참가자 객체 가져오기 (없으면 생성해서 allParticipants에 추가)
@@ -2292,9 +2548,11 @@ async function searchPersonal(){
     var isWorkout=hasOwn&&p.byDate[ds]===false;
     // 흑기사 실시는 본인 인증과 별개로 공존 가능 (같은 날 둘 다 표시)
     var isBkPerform=!!(p.bkPerform && p.bkPerform[ds]);
-    var isDone=hasOwn||isBkPerform;
+    // 흑기사 신청은 짝꿍이 실시해야 완료. 실시는 짝꿍을 위한 기록이라 본인 인증 아님.
+    var isBkWait=isBkApply && !isBkFulfilled(p.name, ds);
+    var isDone=isOwnCertDone(p, ds);
     var isTday=ds===g_todayStr;
-    rows.push({ds:ds,disp:formatDisp(ds),isDone:isDone,isRest:isRest,isBkApply:isBkApply,isBkPerform:isBkPerform,isWorkout:isWorkout,isToday:isTday});
+    rows.push({ds:ds,disp:formatDisp(ds),isDone:isDone,isRest:isRest,isBkApply:isBkApply,isBkWait:isBkWait,isBkPerform:isBkPerform,isWorkout:isWorkout,isToday:isTday});
     d.setDate(d.getDate()+1);
   }
 
@@ -2312,7 +2570,9 @@ async function searchPersonal(){
       : '';
     var marks = [];
     if(r.isRest)      marks.push('<span class="rest-mark">🌴휴식권</span>');
-    if(r.isBkApply)   marks.push('<span class="rest-mark" style="color:#b39cff">🥷흑기사 신청</span>');
+    if(r.isBkApply)   marks.push(r.isBkWait
+      ? '<span class="rest-mark" style="color:#ffa726">🥷흑기사 신청 ⏳대기</span>'
+      : '<span class="rest-mark" style="color:#b39cff">🥷흑기사 신청</span>');
     if(r.isBkPerform) marks.push('<span class="rest-mark" style="color:#00b8ff">🥷흑기사 실시</span>');
     var restCellHtml = marks.join('<br>');
     // 관리자는 날짜 셀을 눌러 인증 수정 가능 (미래 날짜 제외)
@@ -3406,7 +3666,7 @@ function getNamePairs(){
       if(!pairs.some(function(p){return p.name===ADMIN_NAME;})){
         pairs.unshift({name:ADMIN_NAME, partner:''});
       }
-      g_namePairs = pairs;
+      g_namePairs = pairs; buildPartnerMap();
       resolve(pairs);
     }
     if(g_partnersData){ build(g_partnersData); return; }
@@ -3915,7 +4175,7 @@ async function saveParticipantsAdmin(){
     });
 
   // 로컬 캐시 즉시 갱신 + 화면 즉시 전환 (네트워크 재조회 없이 로컬 데이터로 바로 표시)
-  g_namePairs = pairs;
+  g_namePairs = pairs; buildPartnerMap();
   g_partnersData = null;
   updateStatPeople();
   showToast('저장되었습니다 · '+pairs.length+'명');
