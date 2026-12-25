@@ -641,6 +641,17 @@ function isBeforeChallengeStart(){
 /* 챌린지 종료 (100일차가 지났는지) */
 var CHALLENGE_TOTAL_DAYS = 100;
 function isAfterChallengeEnd(){ return kstDayNum() > CHALLENGE_TOTAL_DAYS; }
+// 'YYYY-MM-DD' 가 챌린지 기간(1~100일차) 안인가
+function isChallengeDateIso(iso){
+  var q = iso.split('-').map(Number);
+  var n = dayNumOf(q[0], q[1], q[2]);
+  return n >= 1 && n <= CHALLENGE_TOTAL_DAYS;
+}
+// 아직 인증할 수 있는 날짜가 남아 있는가
+// (101일차에는 어제=100일차가 남아 있고, 102일차부터 완전히 끝난다)
+function hasCertifiableDate(){
+  return kstDayNum() <= CHALLENGE_TOTAL_DAYS + 1;
+}
 // 100일차(마지막 날)의 Date — 개인조회 등에서 그 이후 날짜를 만들지 않도록
 function challengeEndDate(){
   var d = new Date(CHALLENGE_START_STR+'T00:00:00'); d.setHours(0,0,0,0);
@@ -1495,19 +1506,32 @@ function populateCertDateOptions(){
     return;
   }
 
+  // 챌린지 기간(1~100일차) 안인 날짜만 고를 수 있다.
+  // 101일차에는 '오늘'이 빠지고 '어제(100일차)'만 남는다.
+  var hasToday = isChallengeDateIso(today);
+  var hasYesterday = yesterday >= CHALLENGE_START_STR && isChallengeDateIso(yesterday);
+
+  if(!hasToday && !hasYesterday){
+    el.innerHTML = '<option value="">챌린지 종료</option>';
+    el.value = ''; el.disabled = true;
+    return;
+  }
+
   el.disabled = false;
-  var opts = '<option value="'+today+'">오늘 ('+(now.getMonth()+1)+'월 '+now.getDate()+'일)</option>';
-  var hasYesterday = yesterday >= CHALLENGE_START_STR; // 챌린지 시작일 이전이면 어제 옵션 제외
+  var opts = '';
+  if(hasToday){
+    opts += '<option value="'+today+'">오늘 ('+(now.getMonth()+1)+'월 '+now.getDate()+'일)</option>';
+  }
   if(hasYesterday){
     opts += '<option value="'+yesterday+'">어제 ('+(ydDate.getMonth()+1)+'월 '+ydDate.getDate()+'일)</option>';
   }
   el.innerHTML = opts;
 
-  // 이전 선택값이 오늘/어제 중 하나면 유지, 아니면 오늘로
-  if(prevValue===today || (hasYesterday && prevValue===yesterday)){
+  // 이전 선택값이 남아 있으면 유지, 아니면 첫 옵션
+  if((hasToday && prevValue===today) || (hasYesterday && prevValue===yesterday)){
     el.value = prevValue;
   } else {
-    el.value = today;
+    el.value = hasToday ? today : yesterday;
   }
 }
 
@@ -1605,7 +1629,7 @@ var g_restDate  = null;    // 휴식권 사용일
 
 // cert form의 휴식권 UI 업데이트
 function updateCertRestStatus() {
-  if (isAfterChallengeEnd()) { applyEndedDisabled(); return; }
+  if (!hasCertifiableDate()) { applyEndedDisabled(); return; }
   var name = (localStorage.getItem('pio_name') || '').trim();
   if (!name || !allParticipants.length) return;
   var p = allParticipants.find(function(x){ return x.name === name; });
@@ -1631,7 +1655,7 @@ function applyRestDisabled() {
 
 function toggleRest() {
   if (isBeforeChallengeStart()) return; // 챌린지 시작 전에는 반응 없음
-  if (isAfterChallengeEnd()) { showToast('🏁 챌린지가 종료되었습니다.'); return; }
+  if (!hasCertifiableDate()) { showToast('🏁 챌린지가 종료되었습니다.'); return; }
   // 이미 사용한 경우
   if (g_restUsed) {
     return; // 휴식권 행에 이미 안내 표시됨
@@ -1673,7 +1697,7 @@ function updateCertBlackKnightStatus(){
   var name = currentCertName();
   var row = document.getElementById('bkRow'), cb = document.getElementById('bkCb');
   if(!row || !cb) return;
-  if(isAfterChallengeEnd()){ applyEndedDisabled(); return; }
+  if(!hasCertifiableDate()){ applyEndedDisabled(); return; }
   var title = row.querySelector('.rest-title');
   var ds = currentCertDs();
   var p = allParticipants.find(function(x){ return x.name === name; });
@@ -1711,7 +1735,7 @@ function updateBkPerformBtn(){
   var btn = document.getElementById('bkPerformBtn');
   var hint = document.getElementById('bkPerformHint');
   if(!btn) return;
-  if(isAfterChallengeEnd()){
+  if(!hasCertifiableDate()){
     btn.style.display='none';
     if(hint) hint.style.display='none';
     return;
@@ -1749,7 +1773,7 @@ function updateBkPerformBtn(){
 
 async function toggleBlackKnight(){
   if (isBeforeChallengeStart()) return;
-  if (isAfterChallengeEnd()) { showToast('🏁 챌린지가 종료되었습니다.'); return; }
+  if (!hasCertifiableDate()) { showToast('🏁 챌린지가 종료되었습니다.'); return; }
 
   // ① 짝꿍이 이미 실시 → 취소 불가
   if (g_bkLocked){
@@ -1890,7 +1914,7 @@ function checkAlreadyCertified(){
     btn.style.opacity='0.5'; btn.style.cursor='not-allowed';
     return true;
   }
-  if(isAfterChallengeEnd()){
+  if(!hasCertifiableDate()){
     btn.disabled=true;
     btn.innerHTML='<span>🏁</span> 100일 챌린지 종료';
     btn.style.opacity='0.5'; btn.style.cursor='not-allowed';
@@ -1977,10 +2001,10 @@ async function submitCert(){
   if(!nv){showCertStatus('err','✏️ 이름을 입력해주세요.');return;}
 
   // 인증 제출 순간에 날짜 재검증: 오늘 또는 어제만 허용
-  if(isAfterChallengeEnd()){
-    showCertStatus('err','🏁 100일 챌린지가 종료되어 인증을 받지 않습니다.');
-    showToast('🏁 챌린지가 종료되었습니다.');
-    checkAlreadyCertified();
+  if(!dv || !isChallengeDateIso(dv)){
+    showCertStatus('err','🏁 챌린지 기간(9/16~12/24)의 날짜만 인증할 수 있습니다.');
+    showToast('🏁 챌린지 기간이 아닙니다.');
+    populateCertDateOptions(); checkAlreadyCertified();
     return;
   }
   var nowChk = kstNow();
