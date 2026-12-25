@@ -652,6 +652,33 @@ function isChallengeDateIso(iso){
 function hasCertifiableDate(){
   return kstDayNum() <= CHALLENGE_TOTAL_DAYS + 1;
 }
+// 휴식권·흑기사권을 새로 쓸 수 있는가 — 100일차까지만
+function canUseTickets(){ return kstDayNum() <= CHALLENGE_TOTAL_DAYS; }
+
+// 체크박스 행 비활성 (휴식권 기존 모양 기준, 눌러도 반응 없음)
+function applyRowDisabled(rowId, cbId, titleText, descText){
+  var row=document.getElementById(rowId), cb=document.getElementById(cbId);
+  if(!row||!cb) return;
+  row.classList.remove('checked'); cb.classList.remove('checked');
+  row.style.opacity='0.45'; row.style.cursor='not-allowed';
+  row.style.pointerEvents='none';
+  cb.style.background='#333'; cb.style.borderColor='#444';
+  var t=row.querySelector('.rest-title'), d=row.querySelector('.rest-desc');
+  if(t&&titleText) t.textContent=titleText;
+  if(d&&descText)  d.textContent=descText;
+}
+function clearRowDisabled(rowId, cbId){
+  var row=document.getElementById(rowId), cb=document.getElementById(cbId);
+  if(!row||!cb) return;
+  row.style.opacity=''; row.style.cursor='pointer'; row.style.pointerEvents='';
+  cb.style.background=''; cb.style.borderColor='';
+}
+// 사라졌던 정의 복구 — updateCertBlackKnightStatus 에서 호출한다
+function applyBlackKnightDisabled(){
+  applyRowDisabled('bkRow','bkCb','🥷 흑기사권 사용 불가',
+    g_blackKnightDate ? (g_blackKnightDate+'에 흑기사권을 이미 사용하셨습니다.')
+                      : '이미 흑기사권을 사용하셨습니다.');
+}
 // 100일차(마지막 날)의 Date — 개인조회 등에서 그 이후 날짜를 만들지 않도록
 function challengeEndDate(){
   var d = new Date(CHALLENGE_START_STR+'T00:00:00'); d.setHours(0,0,0,0);
@@ -661,22 +688,12 @@ function challengeEndDate(){
 
 /* 챌린지 종료 후에는 휴식권·흑기사권 체크박스를 잠근다 */
 function applyEndedDisabled(){
-  [['restRow','restCb','🌴 휴식권'],['bkRow','bkCb','🥷 흑기사권']].forEach(function(t){
-    var row=document.getElementById(t[0]), cb=document.getElementById(t[1]);
-    if(!row||!cb) return;
-    row.classList.remove('checked'); cb.classList.remove('checked');
-    row.style.opacity='0.4'; row.style.cursor='not-allowed';
-    cb.style.background='#333'; cb.style.borderColor='#444';
-    var title=row.querySelector('.rest-title');
-    var desc=row.querySelector('.rest-desc');
-    if(title) title.textContent=t[2]+' 사용 불가';
-    if(desc)  desc.textContent='100일 챌린지가 종료되었습니다.';
-  });
-  var bp=document.getElementById('bkPerformBtn');
-  if(bp) bp.style.display='none';
-  var bh=document.getElementById('bkPerformHint');
-  if(bh) bh.style.display='none';
+  applyRowDisabled('restRow','restCb','🌴 휴식권 사용 불가','100일 챌린지가 종료되었습니다.');
+  applyRowDisabled('bkRow','bkCb','🥷 흑기사권 사용 불가','100일 챌린지가 종료되었습니다.');
+  var bp=document.getElementById('bkPerformBtn'); if(bp) bp.style.display='none';
+  var bh=document.getElementById('bkPerformHint'); if(bh) bh.style.display='none';
 }
+
 
 /* 해외 접속 안내 배너 (인증 화면) — 한국 시간을 함께 표시 */
 function renderOverseasNotice(){
@@ -1629,7 +1646,11 @@ var g_restDate  = null;    // 휴식권 사용일
 
 // cert form의 휴식권 UI 업데이트
 function updateCertRestStatus() {
-  if (!hasCertifiableDate()) { applyEndedDisabled(); return; }
+  if (!canUseTickets()) {
+    applyRowDisabled('restRow','restCb','🌴 휴식권 사용 불가','100일 챌린지가 종료되었습니다.');
+    return;
+  }
+  clearRowDisabled('restRow','restCb');
   var name = (localStorage.getItem('pio_name') || '').trim();
   if (!name || !allParticipants.length) return;
   var p = allParticipants.find(function(x){ return x.name === name; });
@@ -1640,22 +1661,14 @@ function updateCertRestStatus() {
 }
 
 function applyRestDisabled() {
-  var row = document.getElementById('restRow');
-  var cb  = document.getElementById('restCb');
-  row.style.opacity = '0.45';
-  row.style.cursor  = 'not-allowed';
-  cb.style.background = '#333';
-  cb.style.borderColor = '#444';
-  // 텍스트 업데이트
-  var title = row.querySelector('.rest-title');
-  var desc  = row.querySelector('.rest-desc');
-  if (title) title.textContent = '🌴 휴식권 사용 불가';
-  if (desc)  desc.textContent  = g_restDate ? g_restDate + '에 휴식권을 이미 사용하셨습니다.' : '이미 휴식권을 사용하셨습니다.';
+  applyRowDisabled('restRow','restCb','🌴 휴식권 사용 불가',
+    g_restDate ? (g_restDate+'에 휴식권을 이미 사용하셨습니다.') : '이미 휴식권을 사용하셨습니다.');
 }
+
 
 function toggleRest() {
   if (isBeforeChallengeStart()) return; // 챌린지 시작 전에는 반응 없음
-  if (!hasCertifiableDate()) { showToast('🏁 챌린지가 종료되었습니다.'); return; }
+  if (!canUseTickets()) return;   // 101일차부터 반응 없음
   // 이미 사용한 경우
   if (g_restUsed) {
     return; // 휴식권 행에 이미 안내 표시됨
@@ -1697,7 +1710,12 @@ function updateCertBlackKnightStatus(){
   var name = currentCertName();
   var row = document.getElementById('bkRow'), cb = document.getElementById('bkCb');
   if(!row || !cb) return;
-  if(!hasCertifiableDate()){ applyEndedDisabled(); return; }
+  if(!canUseTickets()){
+    applyRowDisabled('bkRow','bkCb','🥷 흑기사권 사용 불가','100일 챌린지가 종료되었습니다.');
+    updateBkPerformBtn();   // 짝꿍 대신 해주는 인증은 계속 가능
+    return;
+  }
+  clearRowDisabled('bkRow','bkCb');
   var title = row.querySelector('.rest-title');
   var ds = currentCertDs();
   var p = allParticipants.find(function(x){ return x.name === name; });
@@ -1773,7 +1791,7 @@ function updateBkPerformBtn(){
 
 async function toggleBlackKnight(){
   if (isBeforeChallengeStart()) return;
-  if (!hasCertifiableDate()) { showToast('🏁 챌린지가 종료되었습니다.'); return; }
+  if (!canUseTickets()) return;   // 101일차부터 반응 없음
 
   // ① 짝꿍이 이미 실시 → 취소 불가
   if (g_bkLocked){
